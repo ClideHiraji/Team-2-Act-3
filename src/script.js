@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import * as dat from 'lil-gui'
 import gsap from 'gsap'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import * as CANNON from 'cannon-es'
 
 /**
  * Debug GUI
@@ -198,10 +199,12 @@ const mesh3 = new THREE.Mesh(
     new THREE.TorusKnotGeometry(0.7, 0.25, 300, 26),
     material.clone()
 )
-mesh3.position.y = -objectsDistance * 2
-mesh3.position.x = 2
+// Start in the physics section (section 2) - don't follow scroll
+mesh3.position.set(0, -objectsDistance * 2, 0)
+mesh3.castShadow = true
 mesh3.userData.originalColor = parameters.materialColor
 mesh3.userData.name = 'Torus Knot'
+mesh3.userData.fixedInSection = 2 // Mark as fixed in physics section
 
 const mesh4 = new THREE.Mesh(
     new THREE.OctahedronGeometry(0.8, 0),
@@ -217,6 +220,43 @@ scene.add(mesh3, mesh4)
 let sectionMeshes = [galaxyPoints, null, mesh3, mesh4]
 let regularMeshes = [null, mesh3, mesh4]
 let clickableMeshes = [null, mesh3, mesh4]
+
+/**
+ * 🔹 PHYSICS SETUP - Only for torus knot in physics section
+ */
+const world = new CANNON.World()
+world.gravity.set(0, -9.82, 0)
+world.broadphase = new CANNON.SAPBroadphase(world)
+world.allowSleep = true
+
+const defaultMaterial = new CANNON.Material('default')
+const defaultContactMaterial = new CANNON.ContactMaterial(
+    defaultMaterial,
+    defaultMaterial,
+    {
+        friction: 0.3,
+        restitution: 1 // slight bounce
+    }
+)
+world.defaultContactMaterial = defaultContactMaterial
+
+// 🔹 Invisible floor for physics section
+const floorShape = new CANNON.Plane()
+const floorBody = new CANNON.Body({ mass: 0, material: defaultMaterial })
+floorBody.addShape(floorShape)
+floorBody.quaternion.setFromAxisAngle(new CANNON.Vec3(-1, 0, 0), Math.PI * 0.5)
+floorBody.position.set(0, -objectsDistance * 2 - 1, 0) // Position floor in physics section
+world.addBody(floorBody)
+
+// 🔹 Torus Knot body - positioned in physics section
+const knotShape = new CANNON.Sphere(0.7)
+const knotBody = new CANNON.Body({
+    mass: 1,
+    position: new CANNON.Vec3(0, -objectsDistance * 2 + 3, 0), // Start above floor in physics section
+    shape: knotShape,
+    material: defaultMaterial
+})
+world.addBody(knotBody)
 
 /**
  * Scattered Octahedrons
@@ -280,7 +320,7 @@ scene.add(directionalLight)
 const ambientLight = new THREE.AmbientLight('#ffffff', 0.3)
 scene.add(ambientLight)
 
-/**
+/* *
  * Particles
  */
 let particlesGeometry = null
@@ -800,6 +840,16 @@ const tick = () => {
 
     galaxyElapsedTime = elapsedTime
 
+    // 🔹 Step physics world
+    world.step(1 / 60, deltaTime, 3)
+
+    // 🔹 Update Torus Knot position & rotation with physics body
+    if (mesh3 && knotBody) {
+        mesh3.position.copy(knotBody.position)
+        mesh3.quaternion.copy(knotBody.quaternion)
+    }
+
+    // Existing camera parallax & scroll animation
     camera.position.y = (-scrollY / sizes.height) * objectsDistance
 
     const parallaxX = cursor.x * 0.5
@@ -807,33 +857,35 @@ const tick = () => {
     cameraGroup.position.x += (parallaxX - cameraGroup.position.x) * 5 * deltaTime
     cameraGroup.position.y += (parallaxY - cameraGroup.position.y) * 5 * deltaTime
 
+    // 🔹 Remove mesh3 manual rotation — physics now controls it
     if (parameters.autoRotate) {
         if (mesh2 && !mesh2.userData.excludeFromAutoRotate) {
             mesh2.rotation.y += deltaTime * parameters.rotationSpeed
         }
-        if (mesh3) {
-            mesh3.rotation.x += deltaTime * parameters.animationSpeed
-            mesh3.rotation.y += deltaTime * parameters.rotationSpeed
-        }
+
+        // mesh3 rotation handled by physics, so skip this one
         if (mesh4) {
             mesh4.rotation.y += deltaTime * parameters.rotationSpeed
         }
+
         if (parameters.galaxyAutoRotate && galaxyPoints) {
             galaxyPoints.rotation.y += deltaTime * parameters.rotationSpeed
             galaxyPoints.rotation.x = Math.sin(galaxyElapsedTime * 0.1) * 0.02 + parameters.galaxyTiltX
         }
     }
 
+    // Scattered octahedrons rotation
     scatteredOctahedrons.forEach((mesh, index) => { 
         mesh.rotation.y += deltaTime * parameters.rotationSpeed * (0.9 + index * 0.03)
     })
 
+    // Particle rotation
     if (particles) {
         particles.rotation.y = elapsedTime * parameters.particleSpeed
     }
 
     /**
-     * Raycaster - Hover Detection (FIXED)
+     * Raycaster - Hover Detection (unchanged)
      */
     raycaster.setFromCamera(pointer, camera)
 
@@ -956,3 +1008,5 @@ const tick = () => {
 }
 
 tick()
+
+
