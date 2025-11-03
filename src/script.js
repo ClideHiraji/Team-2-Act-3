@@ -530,7 +530,7 @@ window.addEventListener('scroll', () => {
     if (newSection !== currentSection) {
         currentSection = newSection
 
-        if (sectionMeshes[currentSection] && currentSection !== 0) {
+        if (sectionMeshes[currentSection]) {
             if (!sectionMeshes[currentSection].userData.excludeFromAutoRotate) {
                 gsap.to(sectionMeshes[currentSection].rotation, {
                     duration: 1.5,
